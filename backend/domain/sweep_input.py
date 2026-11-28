@@ -19,6 +19,8 @@ class BeginSweep(BaseModel):
     fitted_revision: int = Field(ge=1)
     ticket: str = Field(min_length=4, max_length=40, pattern=r"^[A-Z][A-Z0-9-]+$")
     fixture: str = Field(min_length=3, max_length=80)
+    #: A suspended fixture admits only retest tickets until it is restored.
+    purpose: str = Field(default="normal", pattern=r"^(normal|retest)$")
 
 
 class Reading(BaseModel):

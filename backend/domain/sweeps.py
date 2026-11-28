@@ -4,17 +4,22 @@ from .roster import fitted_pair, load_stage
 from .traces import check_applied_load
 
 
-def start_sweep(conn, stage_code, spec, actor_name):
+def start_sweep(conn, stage_code, spec, actor_name, *, fixture=None, purpose=None):
+    from .fixtures import require_ticket_purpose
+
     load_stage(conn, stage_code, lock=True)
     pair = fitted_pair(conn, stage_code)
     if pair["revision"] != spec.fitted_revision:
         raise DomainError(409, "sweep refers to an old fitted pair revision")
+    fixture_code = fixture if fixture is not None else spec.fixture
+    ticket_purpose = purpose if purpose is not None else getattr(spec, "purpose", "normal")
+    require_ticket_purpose(conn, fixture_code, ticket_purpose)
     existing = conn.execute(
         """
-        INSERT INTO gear_sweep (pair_id, ticket, fixture, operator_name)
-        VALUES (%s,%s,%s,%s) ON CONFLICT (ticket) DO NOTHING RETURNING *
+        INSERT INTO gear_sweep (pair_id, ticket, fixture, operator_name, purpose)
+        VALUES (%s,%s,%s,%s,%s) ON CONFLICT (ticket) DO NOTHING RETURNING *
         """,
-        (pair["id"], spec.ticket, spec.fixture, actor_name),
+        (pair["id"], spec.ticket, fixture_code, actor_name, ticket_purpose),
     ).fetchone()
     if existing is None:
         raise DomainError(409, "sweep ticket already exists")
@@ -77,7 +82,18 @@ def submit_reading(conn, sweep_id, reading, actor_name):
         (sweep_id, reading.load_mode.value, reading.direction.value, reading.repeat_no,
          reading.stop_angle_mdeg, reading.applied_load_mnm),
     )
+    recorded = conn.execute(
+        "SELECT count(*) AS angles FROM turn_reading WHERE sweep_id=%s", (sweep_id,)
+    ).fetchone()["angles"]
+    # Stamped once the ticket is complete; later edits keep the completion time
+    # so a comparison set's age is not rewritten by a correction.
     return conn.execute(
-        "UPDATE gear_sweep SET edit_revision=edit_revision+1 WHERE id=%s RETURNING *",
-        (sweep_id,),
+        """
+        UPDATE gear_sweep
+        SET edit_revision=edit_revision+1,
+            completed_at=CASE WHEN completed_at IS NULL AND %s >= 8 THEN now()
+                              ELSE completed_at END
+        WHERE id=%s RETURNING *
+        """,
+        (recorded, sweep_id),
     ).fetchone()

@@ -22,6 +22,17 @@
 6. 08:45，新评估通过，复核员引用装配工作卡并签收。系统将版次 2 置为在役，并冻结签收测次。
 7. 09:00，值班员读取在役交接包，确认装配序号、巡测票、模型结论和签收记录。
 
+## 夹具复核与停用
+
+怀疑某台夹具把额定空程测偏时，拿正常夹具作对照：同一齿对在调隙前，用正常夹具和被检夹具各开一票、各录满八个角度，再把两张票作为一组证据提交到 `POST /fixtures/{code}/comparisons`。偏差取被检票的额定空程减对照票的额定空程。
+
+- 每副齿对只认最近测完的一组，后面的测次按 `measured_at` 比较；迟到的旧记录照常留档，但不会顶掉更新的那组，也不会进入当期窗口。`measured_at` 必须带时区，缺省时用两票各自录满八角的完成时刻中较晚的一个。
+- 当期窗口满三副齿对才开始判定。轮流去掉一副，剩下几副的平均偏差都同向（全正或全负）且幅度都超过 30 毫度，即停用该夹具。恰好 30 毫度不算超过。判定细节随 `decision.leave_one_out`、`same_direction`、`magnitude_exceeded` 返回。
+- 停用挂在夹具代码上，所以对所有工位同时生效：`GET /fixtures/{code}/policy` 显示 `retest_only`，此后用这台夹具开票只接受 `purpose: "retest"`，正常票返回 409。正常夹具不受影响，其票据照常开放。
+- 停用与开票同时提交时，用 `open_sweep` 带上同一请求里的票据。系统先落定停用再校验票据：若本次证据正好触发停用，票据必须是复测票；坚持开正常票会让整次提交（含停用）一起回滚，不会出现“停用了却没有复测票”的半截状态。
+- 停用后代次（cycle）加一。停用的新代次里，新测的齿对满三副且偏差都在 30 毫度以内，自动恢复普通开票，代次再加一。`restored_at` 之前的齿对不再计入，恢复后从新代次从头计数。
+- 常用接口：`GET /fixtures`、`POST /fixtures`（admin 登记夹具及正常/被检角色）、`GET /fixtures/{code}/comparisons`（当期窗口、判定与历次事件）、`POST /fixtures/{code}/comparisons`。巡测快照里的 `fixture_policy` 和 `purpose` 也会标出票据用途。
+
 ## 快速启动
 
     cp .env.example .env
@@ -51,10 +62,10 @@
 
 | 目录 | 功能 |
 |---|---|
-| backend/domain | 工位及齿对、双向巡测、分类评估、磨合交接、演示数据 |
+| backend/domain | 工位及齿对、双向巡测、分类评估、磨合交接、夹具复核、演示数据 |
 | backend/migrations | SQL 约束、参考试件和签收记录 |
 | backend/core | 会话、数据库、作业队列和审计 |
 
-齿对阶段 bedding、active、retired 出现在 010_driveline.sql、roster.py、roster_views.py、sweeps.py、assessments.py 和 handover.py。巡测的 forward、reverse 及 bench、rated 在 sweep_input.py、traces.py、020_bidirectional_sweeps.sql。分类标签 ready、monitor、adjust 在 references.py、演示参考试件、评估和签收约束中使用。
+齿对阶段 bedding、active、retired 出现在 010_driveline.sql、roster.py、roster_views.py、sweeps.py、assessments.py 和 handover.py。巡测的 forward、reverse 及 bench、rated 在 sweep_input.py、traces.py、020_bidirectional_sweeps.sql。分类标签 ready、monitor、adjust 在 references.py、演示参考试件、评估和签收约束中使用。夹具角色 reference、suspect 与状态 active、suspended 在 fixtures.py、fixture_input.py、sweep_input.py 和 050_fixture_suspension.sql 定义；巡测票用途 normal、retest 同在 sweep_input.py 与 050_fixture_suspension.sql 约束。
 
 代码使用 MIT License。
